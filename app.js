@@ -118,6 +118,8 @@ let selectedMessage = null;
 let realtimeChannel = null;
 let realtimeReconnectTimer = null;
 let presenceChannel = null;
+let messageSyncTimer = null;
+let isMessageSyncing = false;
 
 let onlineUsers =
   new Set();
@@ -2368,6 +2370,8 @@ async function openChat(
 
   await loadMessages();
 
+  startMessageSync();
+
   await markAsRead();
 
   updateNotificationIndicator();
@@ -2385,6 +2389,8 @@ async function closeMobileChat() {
   await sendTypingState(
     false
   );
+
+  stopMessageSync();
 
   currentPartner = null;
   currentRoomId = null;
@@ -2517,11 +2523,67 @@ async function loadMessages() {
 }
 
 
+function startMessageSync() {
+
+  stopMessageSync();
+
+  messageSyncTimer =
+    setInterval(
+      async () => {
+
+        if (
+          !currentPartner ||
+          !appScreen
+            .classList
+            .contains(
+              "chat-open"
+            ) ||
+          document.hidden ||
+          isMessageSyncing
+        ) {
+          return;
+        }
+
+        isMessageSyncing =
+          true;
+
+        try {
+
+          await loadMessages();
+        } finally {
+
+          isMessageSyncing =
+            false;
+        }
+      },
+      4000
+    );
+}
+
+
+function stopMessageSync() {
+
+  clearInterval(
+    messageSyncTimer
+  );
+
+  messageSyncTimer =
+    null;
+
+  isMessageSyncing =
+    false;
+}
+
+
 /* =========================================================
    REALTIME SUBSCRIPTION
 ========================================================= */
 
 function subscribeRealtime() {
+
+  clearTimeout(
+    realtimeReconnectTimer
+  );
 
   if (
     realtimeChannel
@@ -3206,6 +3268,15 @@ function handleProfileUpdate(
 ========================================================= */
 
 function cleanupRealtime() {
+
+  clearTimeout(
+    realtimeReconnectTimer
+  );
+
+  realtimeReconnectTimer =
+    null;
+
+  stopMessageSync();
 
   if (
     realtimeChannel
