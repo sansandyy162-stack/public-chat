@@ -10074,7 +10074,7 @@ if (
 
       navigator.serviceWorker
         .register(
-          "sw.js"
+          "sw.js?v=20261102-2"
         )
         .catch(
           error => {
@@ -10088,6 +10088,25 @@ if (
     }
   );
 }
+
+window.addEventListener(
+  "focus",
+  async () => {
+
+    if (
+      currentUser &&
+      currentPartner &&
+      appScreen
+        .classList
+        .contains(
+          "chat-open"
+        )
+    ) {
+
+      await loadMessages();
+    }
+  }
+);
 
 
 let deferredInstallPrompt =
