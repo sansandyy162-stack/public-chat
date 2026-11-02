@@ -2470,24 +2470,49 @@ async function loadMessages() {
   const partnerId =
     currentPartner.id;
 
-  const {
-    data,
-    error
-  } =
-    await supabaseClient
-      .from(
-        "messages"
-      )
-      .select("*")
-      .or(
-        `and(sender_id.eq.${currentUser.id},receiver_id.eq.${partnerId}),and(sender_id.eq.${partnerId},receiver_id.eq.${currentUser.id})`
-      )
-      .order(
-        "created_at",
-        {
-          ascending: true
-        }
-      );
+  /*
+   * Ambil dua arah percakapan secara eksplisit.
+   *
+   * Filter .or() PostgREST pernah membuat room yang sudah lama dibuka
+   * menampilkan snapshot lama pada sebagian browser. Dua query sederhana
+   * ini juga lebih mudah dipastikan sesuai policy RLS Supabase.
+   */
+  const [
+    sentResult,
+    receivedResult
+  ] =
+    await Promise.all([
+      supabaseClient
+        .from(
+          "messages"
+        )
+        .select("*")
+        .eq(
+          "sender_id",
+          currentUser.id
+        )
+        .eq(
+          "receiver_id",
+          partnerId
+        ),
+      supabaseClient
+        .from(
+          "messages"
+        )
+        .select("*")
+        .eq(
+          "sender_id",
+          partnerId
+        )
+        .eq(
+          "receiver_id",
+          currentUser.id
+        )
+    ]);
+
+  const error =
+    sentResult.error ||
+    receivedResult.error;
 
   if (error) {
 
@@ -2507,8 +2532,31 @@ async function loadMessages() {
     return;
   }
 
+  const uniqueMessages =
+    new Map();
+
+  [
+    ...(sentResult.data || []),
+    ...(receivedResult.data || [])
+  ].forEach(
+    message => {
+
+      uniqueMessages.set(
+        message.id,
+        message
+      );
+    }
+  );
+
   serverMessages =
-    data || [];
+    Array.from(
+      uniqueMessages.values()
+    ).sort(
+      (a, b) =>
+        new Date(a.created_at).getTime()
+        -
+        new Date(b.created_at).getTime()
+    );
 
   reconcilePending();
 
@@ -3763,28 +3811,11 @@ const isImageUpload =
       currentPartner.id ===
       partnerSnapshot.id
     ) {
-
-      const exists =
-        serverMessages.some(
-          item =>
-            item.id ===
-            data.id
-        );
-
-      if (
-        !exists
-      ) {
-
-        serverMessages.push(
-          data
-        );
-      }
-
-      reconcilePending();
-
-      renderMessages(
-        true
-      );
+      /*
+       * Jangan hanya mengandalkan state lokal/realtime. Setelah server
+       * mengonfirmasi insert, tarik room lagi agar pesan pasti terlihat.
+       */
+      await loadMessages();
     }
 
     updateSidebarFromMessage(
