@@ -303,11 +303,6 @@ const logoutButton =
     "logoutButton"
   );
 
-const installAppButton =
-  document.getElementById(
-    "installAppButton"
-  );
-
 const editNameButton =
   document.getElementById(
     "editNameButton"
@@ -10053,40 +10048,52 @@ document.addEventListener(
 
 
 /* =========================================================
-   PWA — SERVICE WORKER & INSTALL APP
+   BROWSER MODE
 
-   - Service worker (sw.js) membuat web ini bisa
-     dipasang sebagai aplikasi Android (PWA):
-     ikon di layar utama, fullscreen, tanpa
-     address bar browser.
-   - Tombol "Jadikan Aplikasi" muncul di sidebar
-     hanya saat browser menawarkan instalasi
-     (event beforeinstallprompt, Chrome/Android).
+   Hapus sisa service worker/cache dari versi PWA lama.
+   Setelah sekali halaman terbaru dimuat, web berjalan
+   sebagai situs biasa tanpa mode aplikasi/offline cache.
 ========================================================= */
 
 if (
   "serviceWorker" in navigator
 ) {
 
-  window.addEventListener(
-    "load",
-    () => {
-
-      navigator.serviceWorker
-        .register(
-          "sw.js?v=20261102-2"
+  navigator.serviceWorker
+    .getRegistrations()
+    .then(
+      registrations =>
+        Promise.all(
+          registrations.map(
+            registration =>
+              registration.unregister()
+          )
         )
-        .catch(
-          error => {
+    )
+    .then(
+      () =>
+        caches.keys()
+    )
+    .then(
+      keys =>
+        Promise.all(
+          keys.map(
+            key =>
+              caches.delete(
+                key
+              )
+          )
+        )
+    )
+    .catch(
+      error => {
 
-            console.log(
-              "ServiceWorker:",
-              error
-            );
-          }
+        console.log(
+          "Clear old PWA cache:",
+          error
         );
-    }
-  );
+      }
+    );
 }
 
 window.addEventListener(
@@ -10107,91 +10114,6 @@ window.addEventListener(
     }
   }
 );
-
-
-let deferredInstallPrompt =
-  null;
-
-
-window.addEventListener(
-  "beforeinstallprompt",
-  event => {
-
-    event.preventDefault();
-
-    deferredInstallPrompt =
-      event;
-
-    if (
-      installAppButton
-    ) {
-
-      installAppButton
-        .classList
-        .remove(
-          "hidden"
-        );
-    }
-  }
-);
-
-
-window.addEventListener(
-  "appinstalled",
-  () => {
-
-    deferredInstallPrompt =
-      null;
-
-    if (
-      installAppButton
-    ) {
-
-      installAppButton
-        .classList
-        .add(
-          "hidden"
-        );
-    }
-  }
-);
-
-
-if (
-  installAppButton
-) {
-
-  installAppButton
-    .addEventListener(
-      "click",
-      async () => {
-
-        if (
-          !deferredInstallPrompt
-        ) {
-          return;
-        }
-
-        deferredInstallPrompt
-          .prompt();
-
-        await deferredInstallPrompt
-          .userChoice
-          .catch(
-            () => null
-          );
-
-        deferredInstallPrompt =
-          null;
-
-        installAppButton
-          .classList
-          .add(
-            "hidden"
-          );
-      }
-    );
-}
 
 
 /* =========================================================
