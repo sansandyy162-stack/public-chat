@@ -2458,6 +2458,87 @@ async function closeMobileChat() {
    LOAD MESSAGES
 ========================================================= */
 
+async function fetchMessageDirection(
+  senderId,
+  receiverId
+) {
+
+  const pageSize =
+    1000;
+
+  let from =
+    0;
+
+  const messages =
+    [];
+
+  /*
+   * PostgREST/Supabase membatasi hasil select menjadi 1.000 baris.
+   * Room ini sudah punya riwayat lebih dari itu, sehingga pesan terbaru
+   * sempat tidak ikut terbaca. Ambil semua halaman agar riwayat baru
+   * maupun lama tetap lengkap.
+   */
+  while (true) {
+
+    const {
+      data,
+      error
+    } =
+      await supabaseClient
+        .from(
+          "messages"
+        )
+        .select("*")
+        .eq(
+          "sender_id",
+          senderId
+        )
+        .eq(
+          "receiver_id",
+          receiverId
+        )
+        .order(
+          "created_at",
+          {
+            ascending: true
+          }
+        )
+        .range(
+          from,
+          from + pageSize - 1
+        );
+
+    if (error) {
+
+      return {
+        data: null,
+        error
+      };
+    }
+
+    const page =
+      data || [];
+
+    messages.push(
+      ...page
+    );
+
+    if (
+      page.length <
+      pageSize
+    ) {
+
+      return {
+        data: messages,
+        error: null
+      };
+    }
+
+    from +=
+      pageSize;
+  }
+}
+
 async function loadMessages() {
 
   if (
@@ -2482,32 +2563,14 @@ async function loadMessages() {
     receivedResult
   ] =
     await Promise.all([
-      supabaseClient
-        .from(
-          "messages"
-        )
-        .select("*")
-        .eq(
-          "sender_id",
-          currentUser.id
-        )
-        .eq(
-          "receiver_id",
-          partnerId
-        ),
-      supabaseClient
-        .from(
-          "messages"
-        )
-        .select("*")
-        .eq(
-          "sender_id",
-          partnerId
-        )
-        .eq(
-          "receiver_id",
-          currentUser.id
-        )
+      fetchMessageDirection(
+        currentUser.id,
+        partnerId
+      ),
+      fetchMessageDirection(
+        partnerId,
+        currentUser.id
+      )
     ]);
 
   const error =
