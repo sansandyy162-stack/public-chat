@@ -5802,8 +5802,54 @@ function renderMessages(
     return;
   }
 
+  let lastDayKey = null;
+
   allMessages.forEach(
     message => {
+
+      /*
+       * Pemisah tanggal gaya WhatsApp:
+       * pill di tengah setiap pergantian
+       * hari kalender lokal.
+       */
+      const dayKey =
+        getLocalDayKey(
+          message.created_at
+        );
+
+      if (
+        dayKey &&
+        dayKey !== lastDayKey
+      ) {
+
+        lastDayKey = dayKey;
+
+        const separator =
+          document.createElement(
+            "div"
+          );
+
+        separator.className =
+          "date-separator";
+
+        const separatorLabel =
+          document.createElement(
+            "span"
+          );
+
+        separatorLabel.textContent =
+          formatDateSeparatorLabel(
+            message.created_at
+          );
+
+        separator.appendChild(
+          separatorLabel
+        );
+
+        messagesElement.appendChild(
+          separator
+        );
+      }
 
       /*
        * mine = pesan yang saya kirim.
@@ -8990,6 +9036,143 @@ function getInitial(
         .charAt(0)
         .toUpperCase()
     : "?";
+}
+
+
+/*
+ * Kunci hari kalender lokal (YYYY-MM-DD)
+ * untuk pemisah tanggal. Zona waktu
+ * mengikuti perangkat pengguna.
+ */
+function getLocalDayKey(
+  value
+) {
+
+  if (
+    !value
+  ) {
+    return null;
+  }
+
+  const date =
+    new Date(
+      value
+    );
+
+  if (
+    Number.isNaN(
+      date.getTime()
+    )
+  ) {
+    return null;
+  }
+
+  const pad =
+    number =>
+      String(number)
+        .padStart(2, "0");
+
+  return (
+    date.getFullYear() +
+    "-" +
+    pad(date.getMonth() + 1) +
+    "-" +
+    pad(date.getDate())
+  );
+}
+
+
+/*
+ * Label pemisah tanggal pola WhatsApp
+ * bahasa Indonesia:
+ *   hari ini      -> "Hari ini"
+ *   kemarin       -> "Kemarin"
+ *   2-6 hari lalu -> nama hari ("Jumat")
+ *   lebih lama    -> "8 Desember 2026"
+ */
+function formatDateSeparatorLabel(
+  value,
+  now = new Date()
+) {
+
+  const date =
+    new Date(
+      value
+    );
+
+  if (
+    Number.isNaN(
+      date.getTime()
+    )
+  ) {
+    return "";
+  }
+
+  /*
+   * Selisih hari kalender dihitung dari
+   * komponen tanggal lokal (via UTC)
+   * supaya tidak meleset oleh jam/DST.
+   */
+  const dayNumber =
+    d =>
+      Date.UTC(
+        d.getFullYear(),
+        d.getMonth(),
+        d.getDate()
+      ) /
+      86400000;
+
+  const diffDays =
+    dayNumber(now) -
+    dayNumber(date);
+
+  if (
+    diffDays === 0
+  ) {
+    return "Hari ini";
+  }
+
+  if (
+    diffDays === 1
+  ) {
+    return "Kemarin";
+  }
+
+  if (
+    diffDays >= 2 &&
+    diffDays <= 6
+  ) {
+
+    const weekday =
+      date.toLocaleDateString(
+        "id-ID",
+        {
+          weekday: "long"
+        }
+      );
+
+    return (
+      weekday
+        .charAt(0)
+        .toUpperCase() +
+      weekday.slice(1)
+    );
+  }
+
+  return date.toLocaleDateString(
+    "id-ID",
+    {
+
+      day:
+        "numeric",
+
+      month:
+        "long",
+
+      year:
+        "numeric"
+    }
+  );
 }
 
 

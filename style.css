@@ -613,6 +613,40 @@ button {
   transition: background-image .2s ease;
 }
 
+/*
+ * Pemisah tanggal gaya WhatsApp:
+ * pill kecil di tengah, sticky di atas
+ * saat scroll (pill hari berikutnya
+ * menimpa pill sebelumnya).
+ */
+.date-separator {
+  position: sticky;
+  top: 8px;
+  z-index: 5;
+
+  display: flex;
+  justify-content: center;
+
+  margin: 6px 0 2px;
+
+  pointer-events: none;
+}
+
+.date-separator span {
+  padding: 5px 12px;
+
+  border-radius: 8px;
+
+  background: rgba(255, 255, 255, .92);
+  box-shadow: 0 1px 4px rgba(32, 37, 43, .14);
+
+  color: #54656f;
+
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
 .message-row {
   width: 100%;
 
