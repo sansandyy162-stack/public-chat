@@ -1,0 +1,67 @@
+name: Build Android APK (Kotlin)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "android-kotlin/**"
+      - ".github/workflows/build-apk-kotlin.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Restore signing keystore
+        working-directory: android-kotlin
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+            cat > keystore.properties <<PROPS
+          storeFile=$GITHUB_WORKSPACE/android-kotlin/release.keystore
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=privatechat
+          keyPassword=$KEY_PASSWORD
+          PROPS
+            echo "Keystore rilis terpasang (signing sama dengan APK Capacitor)."
+          else
+            echo "Secret keystore kosong - build memakai debug signing."
+          fi
+
+      - name: Build release APK
+        working-directory: android-kotlin
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Prepare APK
+        run: |
+          cp android-kotlin/app/build/outputs/apk/release/app-release.apk PrivateChat-Kotlin.apk
+          ls -la PrivateChat-Kotlin.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrivateChat-Kotlin-apk
+          path: PrivateChat-Kotlin.apk
+
+      - name: Publish to Release (link unduh permanen)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view apk-kotlin >/dev/null 2>&1 || gh release create apk-kotlin --title "Private Chat — Android APK (Kotlin native)" --notes "APK Android native Kotlin untuk Private Chat, terhubung ke database Supabase yang sama dengan web. Unduh PrivateChat-Kotlin.apk lalu pasang di HP (izinkan 'instal dari sumber tidak dikenal'). Login dengan akun yang sama seperti di web."
+          gh release upload apk-kotlin PrivateChat-Kotlin.apk --clobber
