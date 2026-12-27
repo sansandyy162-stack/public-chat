@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "782361201263",
+    "project_id": "private-chat-5e341",
+    "storage_bucket": "private-chat-5e341.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:782361201263:android:41f1a7f90a2a7553985b9a",
+        "android_client_info": {
+          "package_name": "com.masdien.privatechat"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCcg-7-1scjUSlDcYamLZk0YL-TIT5OFG0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
