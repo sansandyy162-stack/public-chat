@@ -63,7 +63,8 @@ class SupabaseApi(context: Context) {
     private val prefs = context.getSharedPreferences("private_chat_session", Context.MODE_PRIVATE)
 
     private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -224,7 +225,15 @@ class SupabaseApi(context: Context) {
             if (code !in 200..299) {
                 throw ApiException(errorMessage(body, "Gagal memuat data ($code)."))
             }
-            if (body.isBlank()) JSONArray() else JSONArray(body)
+            if (body.isBlank()) {
+                JSONArray()
+            } else {
+                try {
+                    JSONArray(body)
+                } catch (e: Exception) {
+                    throw ApiException("Balasan server tidak terbaca. Coba lagi.")
+                }
+            }
         }
     }
 
@@ -332,7 +341,7 @@ class SupabaseApi(context: Context) {
      * terbaru dulu dibatasi [limit] per arah, hasil urut lama -> baru.
      * [beforeIso] untuk memuat riwayat lebih lama (pagination ke atas).
      */
-    suspend fun messages(partnerId: String, beforeIso: String? = null, limit: Int = 300): List<Message> {
+    suspend fun messages(partnerId: String, beforeIso: String? = null, limit: Int = 120): List<Message> {
         val me = userId ?: return emptyList()
         val sent = fetchDirection(me, partnerId, beforeIso, limit)
         val received = fetchDirection(partnerId, me, beforeIso, limit)

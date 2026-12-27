@@ -46,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -131,9 +133,12 @@ private fun PrivateChatApp(api: SupabaseApi) {
     var myProfile by remember { mutableStateOf<Profile?>(null) }
     val profiles = remember { mutableStateListOf<Profile>() }
     var listError by remember { mutableStateOf<String?>(null) }
+    var listLoading by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableStateOf(0) }
 
     suspend fun loadChatList() {
+        if (listLoading) return
+        listLoading = true
         try {
             val others = api.otherProfiles()
             for (profile in others) {
@@ -150,6 +155,8 @@ private fun PrivateChatApp(api: SupabaseApi) {
             listError = null
         } catch (e: Exception) {
             listError = e.message ?: "Gagal memuat daftar chat."
+        } finally {
+            listLoading = false
         }
     }
 
@@ -231,6 +238,7 @@ private fun PrivateChatApp(api: SupabaseApi) {
             myEmail = api.userEmail ?: "",
             profiles = profiles,
             error = listError,
+            loading = listLoading,
             onOpen = { screen = Screen.Chat(it) },
             onRefresh = { scope.launch { loadChatList() } },
             onLogout = {
@@ -401,6 +409,7 @@ private fun ChatListScreen(
     myEmail: String,
     profiles: List<Profile>,
     error: String?,
+    loading: Boolean,
     onOpen: (Profile) -> Unit,
     onRefresh: () -> Unit,
     onLogout: () -> Unit
@@ -448,14 +457,24 @@ private fun ChatListScreen(
         }
 
         if (error != null) {
-            Text(
-                error,
-                color = Color(0xFFC62828),
-                modifier = Modifier.padding(16.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(error, color = Color(0xFFC62828), modifier = Modifier.weight(1f))
+                TextButton(onClick = onRefresh) { Text("Coba lagi", color = TealDark) }
+            }
         }
 
-        if (profiles.isEmpty() && error == null) {
+        if (profiles.isEmpty() && loading) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = TealDark)
+                    Spacer(Modifier.height(12.dp))
+                    Text("Memuat daftar chat...", color = MutedText)
+                }
+            }
+        } else if (profiles.isEmpty() && error == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Belum ada pengguna lain.", color = MutedText)
             }
@@ -562,13 +581,38 @@ private fun ChatScreen(
         messages.addAll(merged)
     }
 
+    var reloadInFlight by remember { mutableStateOf(false) }
+
+    suspend fun scrollToBottom() {
+        // LazyColumn harus sudah ter-compose dulu; tunggu satu frame lalu
+        // scroll ke indeks terakhir yang nyata. Dulu kode memakai
+        // scrollToItem(Int.MAX_VALUE) SEBELUM loading=false, padahal selama
+        // loading yang tampil spinner (LazyColumn belum ada), sehingga
+        // scroll menunggu layout yang tak pernah datang dan spinner
+        // berputar selamanya (deadlock).
+        withFrameNanos { }
+        val lastIndex = listState.layoutInfo.totalItemsCount - 1
+        if (lastIndex >= 0) {
+            withTimeoutOrNull(2_000) { listState.scrollToItem(lastIndex) }
+        }
+    }
+
     suspend fun reload(scrollToBottom: Boolean) {
+        if (reloadInFlight) return
+        reloadInFlight = true
         try {
-            val fresh = api.messages(partner.id)
+            val fresh = withTimeoutOrNull(25_000) { api.messages(partner.id) }
+                ?: throw ApiException(
+                    "Memuat pesan terlalu lama. Periksa koneksi lalu coba lagi."
+                )
             val isFirstLoad = loading
             mergeMessages(fresh)
             error = null
-            api.markAsRead(partner.id)
+            // Spinner HARUS berhenti sebelum scroll apa pun.
+            loading = false
+            if (fresh.any { it.senderId == partner.id && it.readAt == null }) {
+                api.markAsRead(partner.id)
+            }
             // Getar bila ada buzz baru dari pasangan saat ruang ini terbuka.
             val newestBuzz = fresh.lastOrNull { it.senderId == partner.id && isBuzz(it) }
             if (newestBuzz?.id != null && newestBuzz.id != lastBuzzId) {
@@ -576,12 +620,15 @@ private fun ChatScreen(
                 lastBuzzId = newestBuzz.id
             }
             if (scrollToBottom && messages.isNotEmpty()) {
-                listState.scrollToItem(Int.MAX_VALUE)
+                scrollToBottom()
             }
         } catch (e: Exception) {
-            if (loading) error = e.message ?: "Gagal memuat percakapan."
+            if (loading || messages.isEmpty()) {
+                error = e.message ?: "Gagal memuat percakapan."
+            }
         } finally {
             loading = false
+            reloadInFlight = false
         }
     }
 
@@ -623,7 +670,7 @@ private fun ChatScreen(
         )
         messages.add(optimistic)
         scope.launch {
-            listState.scrollToItem(Int.MAX_VALUE)
+            scrollToBottom()
             try {
                 val saved = api.sendText(partner.id, content, clientId)
                 mergeMessages(listOf(saved))
@@ -644,7 +691,7 @@ private fun ChatScreen(
             try {
                 val saved = api.sendBuzz(partner.id, clientId)
                 mergeMessages(listOf(saved))
-                listState.scrollToItem(Int.MAX_VALUE)
+                scrollToBottom()
             } catch (e: Exception) {
                 error = "Buzz gagal terkirim."
             }
@@ -695,23 +742,51 @@ private fun ChatScreen(
         }
 
         if (error != null) {
-            Text(
-                error!!,
-                color = Color(0xFFC62828),
-                fontSize = 13.sp,
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xFFFFEBEE))
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    error!!,
+                    color = Color(0xFFC62828),
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { scope.launch { reload(scrollToBottom = true) } }) {
+                    Text("Coba lagi", color = TealDark)
+                }
+            }
         }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (loading) {
-                CircularProgressIndicator(
-                    color = TealDark,
-                    modifier = Modifier.align(Alignment.Center)
-                )
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CircularProgressIndicator(color = TealDark)
+                    Spacer(Modifier.height(12.dp))
+                    Text("Memuat pesan...", color = MutedText)
+                }
+            } else if (messages.isEmpty() && error != null) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        "Pesan gagal dimuat.",
+                        color = MutedText,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = { scope.launch { reload(scrollToBottom = true) } },
+                        colors = ButtonDefaults.buttonColors(containerColor = TealDark)
+                    ) { Text("Coba lagi") }
+                }
             } else if (messages.isEmpty()) {
                 Text(
                     "Belum ada pesan. Mulai percakapan!",
