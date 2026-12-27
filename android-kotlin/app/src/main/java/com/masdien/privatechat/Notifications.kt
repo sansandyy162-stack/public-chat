@@ -3,35 +3,26 @@ package com.masdien.privatechat
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
 import android.media.RingtoneManager
 import android.os.Build
-import android.os.IBinder
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import org.json.JSONArray
 
 /**
- * Notifikasi pesan masuk ala aplikasi chat, tanpa FCM:
- * foreground service ringan memeriksa pesan belum dibaca di Supabase
- * (sesi login tersimpan) tiap ~20 detik, lalu memunculkan notifikasi
- * lokal. Push FCM sungguhan butuh proyek Firebase + server pengirim,
- * jadi jalur ini yang bisa jalan sekarang tanpa akun/kredensial baru.
+ * Notifikasi pesan masuk ala aplikasi chat, via push FCM sungguhan
+ * (lihat Fcm.kt + supabase/functions/send-push-notification).
+ *
+ * Versi 2.3 memakai foreground service polling dengan notifikasi
+ * persisten "Private Chat aktif" — itu ditolak Mas Dien, jadi sejak
+ * 2.4 tidak ada lagi layanan latar/notifikasi persisten: notifikasi
+ * hanya muncul saat pesan benar-benar masuk, dikirim server lewat FCM.
  */
 
 object AppVisibility {
@@ -49,10 +40,11 @@ object NotificationNav {
 
 object Notifier {
     const val CHANNEL_MESSAGES = "pesan_masuk"
-    const val CHANNEL_SERVICE = "layanan_pesan"
     const val EXTRA_PARTNER_ID = "partner_id"
     private const val GROUP_KEY = "private_chat_pesan"
     private const val SUMMARY_ID = 9001
+    private const val PREFS = "private_chat_notifications"
+    private const val KEY_LINES_PREFIX = "push_lines_"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -69,28 +61,10 @@ object Notifier {
                 null
             )
         }
-        val service = NotificationChannel(
-            CHANNEL_SERVICE,
-            "Layanan penerima pesan",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = "Menjaga Private Chat tetap menerima pesan saat aplikasi ditutup"
-            setShowBadge(false)
-        }
         manager.createNotificationChannel(messages)
-        manager.createNotificationChannel(service)
+        // Bersihkan channel layanan persisten peninggalan v2.3.
+        manager.deleteNotificationChannel("layanan_pesan")
     }
-
-    fun persistentNotification(context: Context) =
-        NotificationCompat.Builder(context, CHANNEL_SERVICE)
-            .setSmallIcon(R.drawable.ic_stat_message)
-            .setContentTitle("Private Chat aktif")
-            .setContentText("Menerima pesan baru")
-            .setOngoing(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(openAppIntent(context, null))
-            .build()
 
     fun openAppIntent(context: Context, partnerId: String?): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -105,6 +79,37 @@ object Notifier {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+    }
+
+    /**
+     * Satu pesan push masuk dari [partnerId]: tambahkan cuplikannya ke
+     * daftar tersimpan pengirim itu lalu tampilkan/perbarui notifikasi
+     * ringkasannya ("3 pesan baru" + daftar cuplikan), bukan spam
+     * satu-satu. Daftar dibersihkan saat notifikasi diketuk/dibuka.
+     */
+    fun notifyPushMessage(
+        context: Context,
+        partnerId: String,
+        senderName: String,
+        preview: String
+    ) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val key = KEY_LINES_PREFIX + partnerId
+        val lines = mutableListOf<String>()
+        try {
+            val saved = JSONArray(prefs.getString(key, "[]") ?: "[]")
+            for (i in 0 until saved.length()) lines.add(saved.optString(i))
+        } catch (e: Exception) {
+            // Daftar rusak: mulai dari kosong.
+        }
+        lines.add(preview)
+        while (lines.size > 20) lines.removeAt(0)
+        prefs.edit().putString(key, JSONArray(lines).toString()).apply()
+
+        val sendersWithLines = prefs.all.keys.count {
+            it.startsWith(KEY_LINES_PREFIX)
+        }
+        notifyMessages(context, partnerId, senderName, lines, sendersWithLines)
     }
 
     /**
@@ -171,179 +176,7 @@ object Notifier {
 
     fun cancelForPartner(context: Context, partnerId: String) {
         NotificationManagerCompat.from(context).cancel(partnerId.hashCode())
-    }
-}
-
-/**
- * Layanan latar penerima pesan. Polling REST tiap 20 detik memakai sesi
- * tersimpan; hanya pesan belum dibaca yang lebih baru dari watermark
- * (dan belum pernah dinotifikasi) yang dimunculkan.
- */
-class MessageNotificationService : Service() {
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private lateinit var api: SupabaseApi
-
-    // Cuplikan per pengirim selama service hidup, untuk ringkasan grup.
-    private val linesBySender = mutableMapOf<String, MutableList<String>>()
-    private val nameCache = mutableMapOf<String, String>()
-
-    override fun onCreate() {
-        super.onCreate()
-        api = SupabaseApi(applicationContext)
-        Notifier.ensureChannels(this)
-        val notification = Notifier.persistentNotification(this)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                SERVICE_NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(SERVICE_NOTIFICATION_ID, notification)
-        }
-        scope.launch { pollLoop() }
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!api.isLoggedIn) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        return START_STICKY
-    }
-
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onDestroy() {
-        scope.cancel()
-        super.onDestroy()
-    }
-
-    private suspend fun pollLoop() {
-        while (scope.isActive) {
-            try {
-                if (!api.isLoggedIn) {
-                    stopSelf()
-                    return
-                }
-                checkNewMessages()
-            } catch (e: Exception) {
-                // Jaringan/server bermasalah: coba lagi putaran berikutnya.
-            }
-            delay(POLL_INTERVAL_MS)
-        }
-    }
-
-    private suspend fun checkNewMessages() {
-        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val watermark = prefs.getString(KEY_WATERMARK, null)
-        if (watermark == null) {
-            // Sinkron awal: tandai semua pesan lama sebagai sudah diketahui,
-            // jangan notifikasi riwayat lama saat pertama login/update.
-            val existing = api.unreadMessages(limit = 100)
-            val ids = existing.mapNotNull { it.id }.toSet()
-            val latest = existing.maxOfOrNull { it.createdAt } ?: SupabaseApi.nowIso()
-            prefs.edit()
-                .putString(KEY_WATERMARK, latest)
-                .putStringSet(KEY_NOTIFIED_IDS, ids)
-                .apply()
-            return
-        }
-
-        val notifiedIds = prefs.getStringSet(KEY_NOTIFIED_IDS, emptySet())
-            ?.toMutableSet() ?: mutableSetOf()
-        val since: String = watermark ?: return
-        val fresh = api.unreadMessages(sinceIso = since, limit = 100)
-            .filter { it.id != null && it.id !in notifiedIds }
-            .sortedBy { it.createdAt }
-        if (fresh.isEmpty()) return
-
-        var newWatermark = since
-        val bySender = fresh.groupBy { it.senderId }
-        for ((senderId, messages) in bySender) {
-            messages.forEach { msg ->
-                msg.id?.let { notifiedIds.add(it) }
-                if (msg.createdAt > newWatermark) newWatermark = msg.createdAt
-            }
-            // Jangan notifikasi ruang chat yang sedang dibuka/dibaca.
-            if (AppVisibility.inForeground &&
-                AppVisibility.activePartnerId == senderId
-            ) {
-                linesBySender.remove(senderId)
-                continue
-            }
-            val name = nameCache[senderId]
-                ?: api.profileById(senderId)?.name?.also { nameCache[senderId] = it }
-                ?: "Private Chat"
-            val lines = linesBySender.getOrPut(senderId) { mutableListOf() }
-            messages.forEach { lines.add(previewOf(it)) }
-            while (lines.size > 20) lines.removeAt(0)
-            Notifier.notifyMessages(
-                context = this,
-                partnerId = senderId,
-                senderName = name,
-                lines = lines.toList(),
-                totalSenders = bySender.size
-            )
-        }
-        // Batasi daftar ID tersimpan supaya tidak tumbuh tanpa batas.
-        val trimmed = if (notifiedIds.size > 200) {
-            notifiedIds.toList().takeLast(200).toSet()
-        } else {
-            notifiedIds
-        }
-        prefs.edit()
-            .putString(KEY_WATERMARK, newWatermark)
-            .putStringSet(KEY_NOTIFIED_IDS, trimmed)
-            .apply()
-    }
-
-    private fun previewOf(message: Message): String = when {
-        message.type == "buzz" || message.content.trim() == "⚡ BUZZ!" -> "⚡ Buzz!"
-        message.type == "image" -> "📷 Foto"
-        message.type == "sticker" -> "🧸 Stiker"
-        message.type == "video" -> "🎬 Video"
-        message.type == "file" -> "📎 Berkas"
-        message.content.isNotBlank() -> message.content.trim()
-        !message.imageUrl.isNullOrBlank() -> "📷 Foto"
-        else -> "Pesan baru"
-    }
-
-    companion object {
-        private const val SERVICE_NOTIFICATION_ID = 9000
-        private const val POLL_INTERVAL_MS = 20_000L
-        private const val PREFS = "private_chat_notifications"
-        private const val KEY_WATERMARK = "watermark"
-        private const val KEY_NOTIFIED_IDS = "notified_ids"
-
-        fun start(context: Context) {
-            val intent = Intent(context, MessageNotificationService::class.java)
-            try {
-                ContextCompat.startForegroundService(context, intent)
-            } catch (e: Exception) {
-                // Android membatasi start FGS dari latar belakang pada
-                // sebagian situasi; service akan dicoba lagi saat app dibuka.
-            }
-        }
-
-        fun stop(context: Context) {
-            context.stopService(Intent(context, MessageNotificationService::class.java))
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().clear().apply()
-        }
-    }
-}
-
-/** Hidupkan lagi layanan penerima pesan setelah HP restart / app di-update. */
-class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent?) {
-        val action = intent?.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED &&
-            action != Intent.ACTION_MY_PACKAGE_REPLACED
-        ) return
-        if (SupabaseApi(context).isLoggedIn) {
-            MessageNotificationService.start(context)
-        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().remove(KEY_LINES_PREFIX + partnerId).apply()
     }
 }

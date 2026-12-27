@@ -151,7 +151,6 @@ class MainActivity : ComponentActivity() {
         api = SupabaseApi(applicationContext)
         Notifier.ensureChannels(this)
         handleNotificationIntent(intent)
-        if (api.isLoggedIn) MessageNotificationService.start(this)
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
@@ -299,7 +298,7 @@ private fun PrivateChatApp(api: SupabaseApi) {
         api.heartbeat()
         loadChatList()
         api.startRealtime { refreshTick++ }
-        MessageNotificationService.start(context)
+        FcmTokenManager.register(context)
         maybeAskNotificationPermission()
         openPendingNotificationChat()
     }
@@ -413,7 +412,7 @@ private fun PrivateChatApp(api: SupabaseApi) {
             onLogout = {
                 scope.launch {
                     api.stopRealtime()
-                    MessageNotificationService.stop(context)
+                    FcmTokenManager.unregister(context)
                     api.logout()
                     myProfile = null
                     profiles.clear()

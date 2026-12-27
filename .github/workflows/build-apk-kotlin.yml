@@ -59,7 +59,23 @@ jobs:
           name: PrivateChat-Kotlin-apk
           path: PrivateChat-Kotlin.apk
 
+      # APK hanya diterbitkan ke Release bila google-services.json ada
+      # (FCM aktif). Tanpa file itu build tetap diverifikasi + artifact,
+      # tapi Release tetap berisi versi terakhir yang berfungsi penuh,
+      # supaya pengguna tidak mengunduh APK tanpa push notifikasi.
+      - name: Cek google-services.json (FCM)
+        id: fcm
+        run: |
+          if [ -f android-kotlin/app/google-services.json ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "google-services.json ada - FCM aktif, APK diterbitkan ke Release."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "google-services.json belum ada - build verifikasi saja, Release tidak diubah."
+          fi
+
       - name: Publish to Release (link unduh permanen)
+        if: steps.fcm.outputs.enabled == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

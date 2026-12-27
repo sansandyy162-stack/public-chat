@@ -7,6 +7,18 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// FCM push: google-services.json dibuat Mas Dien dari proyek Firebase-nya
+// (package com.masdien.privatechat) dan diletakkan di folder app/ ini.
+// Selama file belum ada, plugin google-services TIDAK diterapkan dan
+// BuildConfig.FCM_ENABLED=false, sehingga build tetap aman dan aplikasi
+// tidak menyentuh Firebase sama sekali. Begitu file ditaruh + push,
+// plugin aktif, FCM_ENABLED=true, dan workflow menerbitkan APK ke Release.
+val googleServicesFile = file("google-services.json")
+val fcmEnabled = googleServicesFile.exists()
+if (fcmEnabled) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 // Signing rilis memakai keystore proyek yang sama dengan APK Capacitor
 // (disuplai CI lewat secrets -> keystore.properties, tidak pernah di-commit).
 // Tanpa file itu, build rilis jatuh ke debug signing supaya tetap bisa diuji.
@@ -23,13 +35,14 @@ android {
     compileSdk = 36
 
     defaultConfig {
+        buildConfigField("boolean", "FCM_ENABLED", fcmEnabled.toString())
         // Package sama dengan APK Capacitor supaya bisa upgrade di HP
         // yang sudah memasang versi lama (signing key sama).
         applicationId = "com.masdien.privatechat"
         minSdk = 24
         targetSdk = 36
-        versionCode = 5
-        versionName = "2.3"
+        versionCode = 6
+        versionName = "2.4"
     }
 
     signingConfigs {
@@ -67,6 +80,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources {
@@ -85,5 +99,11 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.foundation:foundation")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Firebase Cloud Messaging (push notifikasi). BoM 35.3.0 memetakan
+    // firebase-messaging 26.0.3; modul -ktx sudah dihapus dari BoM sejak
+    // v34, jadi pakai modul utama (API Kotlin-nya sudah di dalamnya).
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation("com.google.firebase:firebase-messaging")
 }

@@ -450,6 +450,41 @@ class SupabaseApi(context: Context) {
         return result
     }
 
+    // ---------------------------------------------------------------
+    // Token FCM perangkat (tabel device_tokens, lihat
+    // supabase/migrations/*_device_tokens.sql). RLS: pengguna hanya
+    // bisa menulis/menghapus token miliknya sendiri.
+    // ---------------------------------------------------------------
+
+    /** Simpan/perbarui token FCM perangkat ini untuk pengguna login. */
+    suspend fun upsertDeviceToken(token: String) {
+        val me = userId ?: return
+        if (token.isBlank()) return
+        val payload = JSONObject()
+            .put("user_id", me)
+            .put("token", token)
+            .put("platform", "android")
+            .put("updated_at", nowIso())
+        restSend(
+            "POST",
+            "/rest/v1/device_tokens?on_conflict=token",
+            payload,
+            "resolution=merge-duplicates,return=minimal"
+        )
+    }
+
+    /** Hapus token FCM perangkat ini (dipanggil saat logout). */
+    suspend fun deleteDeviceToken(token: String) {
+        if (token.isBlank() || userId == null) return
+        ensureFreshToken()
+        withContext(Dispatchers.IO) {
+            val request = requestBuilder(
+                "/rest/v1/device_tokens?token=eq.${enc(token)}"
+            ).delete().build()
+            execute(request)
+        }
+    }
+
     suspend fun markAsRead(partnerId: String) {
         val me = userId ?: return
         try {
