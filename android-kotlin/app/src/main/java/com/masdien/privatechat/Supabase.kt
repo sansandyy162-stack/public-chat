@@ -430,6 +430,26 @@ class SupabaseApi(context: Context) {
         }
     }
 
+    /**
+     * Pesan masuk yang belum dibaca (untuk notifikasi latar).
+     * [sinceIso] membatasi hanya pesan pada/setelah waktu itu; pemanggil
+     * menyaring ID yang sudah pernah dinotifikasi.
+     */
+    suspend fun unreadMessages(sinceIso: String? = null, limit: Int = 100): List<Message> {
+        val me = userId ?: return emptyList()
+        var path = "/rest/v1/messages?select=*" +
+            "&receiver_id=eq.${enc(me)}" +
+            "&read_at=is.null" +
+            "&order=created_at.desc&limit=$limit"
+        if (sinceIso != null) {
+            path += "&created_at=gte.${enc(sinceIso)}"
+        }
+        val rows = restGet(path)
+        val result = mutableListOf<Message>()
+        for (i in 0 until rows.length()) result.add(parseMessage(rows.getJSONObject(i)))
+        return result
+    }
+
     suspend fun markAsRead(partnerId: String) {
         val me = userId ?: return
         try {

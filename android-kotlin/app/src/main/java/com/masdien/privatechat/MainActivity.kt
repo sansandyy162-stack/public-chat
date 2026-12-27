@@ -1,6 +1,9 @@
 package com.masdien.privatechat
 
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.os.Build
@@ -9,6 +12,8 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.WindowInsetsController
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -44,6 +49,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -90,6 +96,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -142,6 +149,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         api = SupabaseApi(applicationContext)
+        Notifier.ensureChannels(this)
+        handleNotificationIntent(intent)
+        if (api.isLoggedIn) MessageNotificationService.start(this)
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
@@ -159,6 +169,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        val partnerId = intent?.getStringExtra(Notifier.EXTRA_PARTNER_ID)
+        if (!partnerId.isNullOrBlank()) {
+            NotificationNav.pendingPartnerId = partnerId
+            Notifier.cancelForPartner(this, partnerId)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppVisibility.inForeground = true
+    }
+
+    override fun onPause() {
+        AppVisibility.inForeground = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
         api.stopRealtime()
         super.onDestroy()
@@ -174,6 +208,16 @@ private fun PrivateChatApp(api: SupabaseApi) {
     var listError by remember { mutableStateOf<String?>(null) }
     var listLoading by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableStateOf(0) }
+    val context = LocalContext.current
+    var showNotifDialog by remember { mutableStateOf(false) }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Ditolak pun tidak apa-apa; bisa diaktifkan dari Pengaturan HP. */ }
+
+    // Ruang chat aktif: notifikasi untuk partner ini ditekan selama dibuka.
+    SideEffect {
+        AppVisibility.activePartnerId = (screen as? Screen.Chat)?.partner?.id
+    }
 
     // Header web terang (putih/#f0f2f5) -> ikon status bar gelap;
     // layar login gradasi teal gelap -> ikon terang.
@@ -219,6 +263,30 @@ private fun PrivateChatApp(api: SupabaseApi) {
         }
     }
 
+    /** Minta izin notifikasi sekali, dengan penjelasan dulu (Android 13+). */
+    fun maybeAskNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val granted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) return
+        val prefs = context.getSharedPreferences(
+            "private_chat_notifications", Context.MODE_PRIVATE
+        )
+        if (prefs.getBoolean("permission_asked", false)) return
+        prefs.edit().putBoolean("permission_asked", true).apply()
+        showNotifDialog = true
+    }
+
+    /** Ketuk notifikasi -> langsung buka ruang chat pengirimnya. */
+    suspend fun openPendingNotificationChat() {
+        val partnerId = NotificationNav.pendingPartnerId ?: return
+        NotificationNav.pendingPartnerId = null
+        val partner = profiles.firstOrNull { it.id == partnerId }
+            ?: try { api.profileById(partnerId) } catch (e: Exception) { null }
+        if (partner != null) screen = Screen.Chat(partner)
+    }
+
     suspend fun enterApp() {
         val profile = api.myProfile()
         if (profile == null) {
@@ -231,6 +299,9 @@ private fun PrivateChatApp(api: SupabaseApi) {
         api.heartbeat()
         loadChatList()
         api.startRealtime { refreshTick++ }
+        MessageNotificationService.start(context)
+        maybeAskNotificationPermission()
+        openPendingNotificationChat()
     }
 
     LaunchedEffect(Unit) {
@@ -260,6 +331,42 @@ private fun PrivateChatApp(api: SupabaseApi) {
 
     LaunchedEffect(refreshTick) {
         if (refreshTick > 0 && screen is Screen.ChatList) loadChatList()
+    }
+
+    LaunchedEffect(NotificationNav.pendingPartnerId) {
+        if (NotificationNav.pendingPartnerId != null &&
+            (screen is Screen.ChatList || screen is Screen.Chat)
+        ) {
+            openPendingNotificationChat()
+        }
+    }
+
+    if (showNotifDialog) {
+        AlertDialog(
+            onDismissRequest = { showNotifDialog = false },
+            title = { Text("Aktifkan notifikasi?") },
+            text = {
+                Text(
+                    "Supaya ada bunyi/getar dan pemberitahuan saat pesan baru " +
+                        "masuk, seperti aplikasi chat lainnya."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showNotifDialog = false
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        notifPermissionLauncher.launch(
+                            Manifest.permission.POST_NOTIFICATIONS
+                        )
+                    }
+                }) { Text("Aktifkan") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNotifDialog = false }) {
+                    Text("Nanti saja")
+                }
+            }
+        )
     }
 
     when (val current = screen) {
@@ -306,6 +413,7 @@ private fun PrivateChatApp(api: SupabaseApi) {
             onLogout = {
                 scope.launch {
                     api.stopRealtime()
+                    MessageNotificationService.stop(context)
                     api.logout()
                     myProfile = null
                     profiles.clear()
