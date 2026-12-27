@@ -253,12 +253,13 @@ class MessageNotificationService : Service() {
 
         val notifiedIds = prefs.getStringSet(KEY_NOTIFIED_IDS, emptySet())
             ?.toMutableSet() ?: mutableSetOf()
-        val fresh = api.unreadMessages(sinceIso = watermark, limit = 100)
+        val since = watermark
+        val fresh = api.unreadMessages(sinceIso = since, limit = 100)
             .filter { it.id != null && it.id !in notifiedIds }
             .sortedBy { it.createdAt }
         if (fresh.isEmpty()) return
 
-        var newWatermark = watermark
+        var newWatermark = since
         val bySender = fresh.groupBy { it.senderId }
         for ((senderId, messages) in bySender) {
             messages.forEach { msg ->
