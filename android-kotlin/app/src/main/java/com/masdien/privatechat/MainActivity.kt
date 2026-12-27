@@ -206,6 +206,7 @@ private fun PrivateChatApp(api: SupabaseApi) {
             onSubmit = { _, email, password ->
                 api.login(email, password)
                 enterApp()
+                null
             },
             onSwitch = { screen = Screen.Register }
         )
