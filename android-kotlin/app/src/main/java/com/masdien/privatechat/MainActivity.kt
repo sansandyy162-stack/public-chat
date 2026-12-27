@@ -1,10 +1,13 @@
 package com.masdien.privatechat
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.view.WindowInsetsController
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -12,18 +15,23 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -34,18 +42,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -56,16 +65,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -81,12 +103,28 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 
-private val TealDark = Color(0xFF075E54)
-private val Teal = Color(0xFF128C7E)
-private val BubbleMine = Color(0xFFDCF8C6)
-private val ChatBackground = Color(0xFFECE5DD)
-private val TickBlue = Color(0xFF34B7F1)
-private val MutedText = Color(0xFF667781)
+/*
+ * Bahasa visual disamakan dengan web Private Chat (style.css):
+ * latar pesan nyaris putih #fbfcfd, bubble sendiri biru muda #DCEBFA,
+ * bubble lawan putih, header chat putih, meta (jam/status) di ATAS bubble,
+ * aksen hijau #00a884 hanya untuk tombol login/badge/reply, tombol kirim
+ * biru slate #7f9ab6, buzz kuning #ffc107. Bukan klon WhatsApp.
+ */
+private val Ink = Color(0xFF20252B)
+private val Muted = Color(0xFF667781)
+private val MetaGray = Color(0xFFA0A9B4)
+private val BubbleMine = Color(0xFFDCEBFA)
+private val MessagesBg = Color(0xFFFBFCFD)
+private val HeaderBorder = Color(0xFFEDF0F3)
+private val SidebarHeaderBg = Color(0xFFF0F2F5)
+private val Accent = Color(0xFF00A884)
+private val AccentDark = Color(0xFF008069)
+private val SendBlue = Color(0xFF7F9AB6)
+private val BuzzYellow = Color(0xFFFFC107)
+private val BuzzText = Color(0xFF5F4300)
+private val ReadGrayBlue = Color(0xFF849EB5)
+private val ErrorRed = Color(0xFFD93025)
+private val OnlineGreen = Color(0xFF25D366)
 
 private sealed class Screen {
     object Loading : Screen()
@@ -107,10 +145,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
-                    primary = TealDark,
-                    secondary = Teal,
+                    primary = Accent,
+                    secondary = AccentDark,
                     background = Color.White,
-                    surface = Color.White
+                    surface = Color.White,
+                    onSurface = Ink
                 )
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -135,6 +174,26 @@ private fun PrivateChatApp(api: SupabaseApi) {
     var listError by remember { mutableStateOf<String?>(null) }
     var listLoading by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableStateOf(0) }
+
+    // Header web terang (putih/#f0f2f5) -> ikon status bar gelap;
+    // layar login gradasi teal gelap -> ikon terang.
+    val activity = LocalContext.current as? Activity
+    SideEffect {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val lightBars = screen !is Screen.Login && screen !is Screen.Register
+            val appearance = if (lightBars) {
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            } else {
+                0
+            }
+            activity?.window?.insetsController?.setSystemBarsAppearance(
+                appearance,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            )
+        }
+    }
 
     suspend fun loadChatList() {
         if (listLoading) return
@@ -204,8 +263,11 @@ private fun PrivateChatApp(api: SupabaseApi) {
     }
 
     when (val current = screen) {
-        is Screen.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = TealDark)
+        is Screen.Loading -> Box(
+            Modifier.fillMaxSize().background(Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(color = Accent)
         }
 
         is Screen.Login -> AuthScreen(
@@ -255,6 +317,7 @@ private fun PrivateChatApp(api: SupabaseApi) {
         is Screen.Chat -> ChatScreen(
             api = api,
             partner = current.partner,
+            myProfile = myProfile,
             refreshTick = refreshTick,
             onBack = {
                 screen = Screen.ChatList
@@ -265,7 +328,7 @@ private fun PrivateChatApp(api: SupabaseApi) {
 }
 
 // -------------------------------------------------------------------
-// Login / Daftar
+// Login / Daftar — gradasi teal + kartu putih seperti web
 // -------------------------------------------------------------------
 
 @Composable
@@ -283,124 +346,227 @@ private fun AuthScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF075E54), Color(0xFF128C7E))
+                )
+            )
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            "Private Chat",
-            fontSize = 32.sp,
-            fontWeight = FontWeight.Bold,
-            color = TealDark
-        )
-        Text(
-            if (isRegister) "Buat akun baru" else "Masuk untuk mulai chat",
-            color = MutedText,
-            modifier = Modifier.padding(top = 4.dp, bottom = 24.dp)
-        )
-
-        if (isRegister) {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Nama") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+        Column(
+            modifier = Modifier
+                .widthIn(max = 410.dp)
+                .fillMaxWidth()
+                .shadow(20.dp, RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color.White)
+                .padding(horizontal = 28.dp, vertical = 30.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("💬", fontSize = 50.sp)
+            Text(
+                "Private Chat",
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Bold,
+                color = Ink,
+                modifier = Modifier.padding(top = 8.dp, bottom = 20.dp)
             )
-            Spacer(Modifier.height(12.dp))
-        }
-        OutlinedTextField(
-            value = email,
-            onValueChange = { email = it },
-            label = { Text("Email") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it },
-            label = { Text("Password") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth()
-        )
-        if (isRegister) {
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = password2,
-                onValueChange = { password2 = it },
-                label = { Text("Ulangi password") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth()
+            Text(
+                if (isRegister) "Buat Akun" else "Masuk",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = Ink
             )
-        }
+            Text(
+                if (isRegister) "Akun bisa digunakan di perangkat lain."
+                else "Login untuk membuka chat.",
+                fontSize = 13.sp,
+                color = Muted,
+                modifier = Modifier.padding(top = 5.dp, bottom = 18.dp)
+            )
 
-        if (error != null) {
-            Text(error!!, color = Color(0xFFC62828), modifier = Modifier.padding(top = 12.dp))
-        }
-        if (info != null) {
-            Text(info!!, color = Teal, modifier = Modifier.padding(top = 12.dp))
-        }
+            if (isRegister) {
+                AuthInput(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = "Nama tampilan"
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            AuthInput(
+                value = email,
+                onValueChange = { email = it },
+                placeholder = "Email",
+                keyboardType = KeyboardType.Email
+            )
+            Spacer(Modifier.height(10.dp))
+            AuthInput(
+                value = password,
+                onValueChange = { password = it },
+                placeholder = if (isRegister) "Password minimal 6 karakter" else "Password",
+                keyboardType = KeyboardType.Password,
+                isPassword = true
+            )
+            if (isRegister) {
+                Spacer(Modifier.height(10.dp))
+                AuthInput(
+                    value = password2,
+                    onValueChange = { password2 = it },
+                    placeholder = "Ulangi password",
+                    keyboardType = KeyboardType.Password,
+                    isPassword = true
+                )
+            }
 
-        Spacer(Modifier.height(20.dp))
-        Button(
-            onClick = {
-                error = null
-                info = null
-                when {
-                    isRegister && name.isBlank() -> error = "Semua data wajib diisi."
-                    email.isBlank() || password.isBlank() ->
-                        error = "Email dan password wajib diisi."
-                    isRegister && password.length < 6 ->
-                        error = "Password minimal 6 karakter."
-                    isRegister && password != password2 ->
-                        error = "Ulangi password tidak sama."
-                    else -> {
-                        busy = true
-                        scope.launch {
-                            try {
-                                info = onSubmit(name, email, password)
-                            } catch (e: Exception) {
-                                error = e.message ?: "Terjadi kesalahan."
-                            } finally {
-                                busy = false
+            Spacer(Modifier.height(3.dp))
+            Button(
+                onClick = {
+                    error = null
+                    info = null
+                    when {
+                        isRegister && name.isBlank() -> error = "Semua data wajib diisi."
+                        email.isBlank() || password.isBlank() ->
+                            error = "Email dan password wajib diisi."
+                        isRegister && password.length < 6 ->
+                            error = "Password minimal 6 karakter."
+                        isRegister && password != password2 ->
+                            error = "Ulangi password tidak sama."
+                        else -> {
+                            busy = true
+                            scope.launch {
+                                try {
+                                    info = onSubmit(name, email, password)
+                                } catch (e: Exception) {
+                                    error = e.message ?: "Terjadi kesalahan."
+                                } finally {
+                                    busy = false
+                                }
                             }
                         }
                     }
+                },
+                enabled = !busy,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Accent,
+                    disabledContainerColor = Accent.copy(alpha = 0.6f)
+                ),
+                contentPadding = PaddingValues(vertical = 13.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (busy) {
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp))
+                } else {
+                    Text(
+                        if (isRegister) "Daftar" else "Masuk",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
                 }
-            },
-            enabled = !busy,
-            colors = ButtonDefaults.buttonColors(containerColor = TealDark),
-            modifier = Modifier.fillMaxWidth().height(50.dp)
-        ) {
-            if (busy) {
-                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(22.dp))
-            } else {
-                Text(if (isRegister) "Daftar" else "Masuk", fontSize = 16.sp)
             }
-        }
 
-        TextButton(onClick = onSwitch, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-            Text(
-                if (isRegister) "Sudah punya akun? Masuk" else "Belum punya akun? Daftar",
-                color = TealDark
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 18.dp)
+                    .padding(top = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    error != null -> Text(
+                        error!!,
+                        color = ErrorRed,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    info != null -> Text(
+                        info!!,
+                        color = AccentDark,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.padding(top = 15.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (isRegister) "Sudah punya akun?" else "Belum punya akun?",
+                    fontSize = 12.sp,
+                    color = Muted
+                )
+                Text(
+                    if (isRegister) "Masuk" else "Daftar",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AccentDark,
+                    modifier = Modifier
+                        .clickable { onSwitch() }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
         }
     }
 }
 
+@Composable
+private fun AuthInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    isPassword: Boolean = false
+) {
+    var focused by remember { mutableStateOf(false) }
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = TextStyle(fontSize = 16.sp, color = Ink),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        visualTransformation = if (isPassword) {
+            PasswordVisualTransformation()
+        } else {
+            VisualTransformation.None
+        },
+        cursorBrush = SolidColor(Accent),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused },
+        decorationBox = { inner ->
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White)
+                    .border(
+                        1.dp,
+                        if (focused) Accent else Color(0xFFD6D6D6),
+                        RoundedCornerShape(10.dp)
+                    )
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (value.isEmpty()) {
+                    Text(placeholder, fontSize = 16.sp, color = Color(0xFF757575))
+                }
+                inner()
+            }
+        }
+    )
+}
+
 // -------------------------------------------------------------------
-// Daftar chat
+// Daftar chat — sidebar web: header #f0f2f5, item putih, badge hijau
 // -------------------------------------------------------------------
 
 @Composable
@@ -414,124 +580,182 @@ private fun ChatListScreen(
     onRefresh: () -> Unit,
     onLogout: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(Color.White)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(TealDark)
+                .background(SidebarHeaderBg)
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .heightIn(min = 76.dp)
+                .padding(horizontal = 15.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Avatar(myProfile?.name ?: "?", myProfile?.avatarUrl, 42.dp)
-            Spacer(Modifier.width(12.dp))
+            Avatar(
+                name = myProfile?.name ?: "?",
+                avatarUrl = myProfile?.avatarUrl,
+                size = 46.dp,
+                background = Color(0xFFDFE5E7),
+                textColor = Color(0xFF405168),
+                fontSize = 16.sp
+            )
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    myProfile?.name ?: "Private Chat",
-                    color = Color.White,
+                    "⚡ Private Chat",
+                    color = Ink,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
+                    fontSize = 16.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    myProfile?.name ?: "",
+                    color = Color(0xFF41525D),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp)
                 )
                 Text(
                     myEmail,
-                    color = Color.White.copy(alpha = 0.8f),
-                    fontSize = 12.sp,
+                    color = Color(0xFF8696A0),
+                    fontSize = 10.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp)
                 )
             }
-            Text(
-                "↻",
-                color = Color.White,
-                fontSize = 22.sp,
-                modifier = Modifier.clickable { onRefresh() }.padding(8.dp)
-            )
-            Text(
-                "Keluar",
-                color = Color.White,
-                fontSize = 14.sp,
-                modifier = Modifier.clickable { onLogout() }.padding(8.dp)
-            )
+            SidebarIconButton("↻") { onRefresh() }
+            Spacer(Modifier.width(8.dp))
+            SidebarIconButton("Keluar") { onLogout() }
         }
+
+        Text(
+            "Pilih pengguna",
+            color = Muted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp)
+        )
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFEEEEEE)))
 
         if (error != null) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(error, color = Color(0xFFC62828), modifier = Modifier.weight(1f))
-                TextButton(onClick = onRefresh) { Text("Coba lagi", color = TealDark) }
+                Text(error, color = ErrorRed, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = onRefresh) { Text("Coba lagi", color = AccentDark) }
             }
         }
 
         if (profiles.isEmpty() && loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = TealDark)
+                    CircularProgressIndicator(color = Accent)
                     Spacer(Modifier.height(12.dp))
-                    Text("Memuat daftar chat...", color = MutedText)
+                    Text("Memuat pengguna...", color = Muted, fontSize = 13.sp)
                 }
             }
         } else if (profiles.isEmpty() && error == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Belum ada pengguna lain.", color = MutedText)
+            Box(
+                Modifier.fillMaxSize().padding(horizontal = 15.dp, vertical = 30.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Text(
+                    "Belum ada user lain.\n\nDaftarkan akun kedua.",
+                    color = Muted,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center
+                )
             }
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
                 items(profiles, key = { it.id }) { profile ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpen(profile) }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Avatar(profile.name, profile.avatarUrl, 50.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                profile.name,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 16.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpen(profile) }
+                                .padding(horizontal = 15.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Avatar(
+                                name = profile.name,
+                                avatarUrl = profile.avatarUrl,
+                                size = 45.dp,
+                                background = Color(0xFFDFE5E7),
+                                textColor = Color(0xFF54656F),
+                                fontSize = 18.sp
                             )
-                            Text(
-                                profile.lastMessage.ifBlank { "Belum ada pesan" },
-                                color = MutedText,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            if (profile.lastMessageAt.isNotBlank()) {
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        profile.name,
+                                        color = Ink,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 200.dp)
+                                    )
+                                    if (isOnline(profile.lastSeen)) {
+                                        Spacer(Modifier.width(7.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(13.dp)
+                                                .clip(CircleShape)
+                                                .background(OnlineGreen.copy(alpha = 0.15f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .size(9.dp)
+                                                    .clip(CircleShape)
+                                                    .background(OnlineGreen)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    if (profile.unreadCount > 0) {
+                                        Spacer(Modifier.width(10.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .heightIn(min = 20.dp)
+                                                .widthIn(min = 20.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Accent)
+                                                .padding(horizontal = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                if (profile.unreadCount > 99) "99+"
+                                                else profile.unreadCount.toString(),
+                                                color = Color.White,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
-                                    listTimeLabel(profile.lastMessageAt),
-                                    color = if (profile.unreadCount > 0) Teal else MutedText,
-                                    fontSize = 11.sp
+                                    profile.lastMessage.ifBlank { "Belum ada pesan" },
+                                    color = Muted,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 4.dp)
                                 )
                             }
-                            if (profile.unreadCount > 0) {
-                                Spacer(Modifier.height(4.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(Teal)
-                                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        profile.unreadCount.toString(),
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
                         }
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(SidebarHeaderBg)
+                        )
                     }
                 }
             }
@@ -539,8 +763,22 @@ private fun ChatListScreen(
     }
 }
 
+@Composable
+private fun SidebarIconButton(label: String, onClick: () -> Unit) {
+    Text(
+        label,
+        color = Color(0xFF54656F),
+        fontSize = 12.sp,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White)
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    )
+}
+
 // -------------------------------------------------------------------
-// Ruang chat
+// Ruang chat — header putih, latar #fbfcfd, bubble biru/putih web
 // -------------------------------------------------------------------
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -548,6 +786,7 @@ private fun ChatListScreen(
 private fun ChatScreen(
     api: SupabaseApi,
     partner: Profile,
+    myProfile: Profile?,
     refreshTick: Int,
     onBack: () -> Unit
 ) {
@@ -560,6 +799,7 @@ private fun ChatScreen(
     var loadingOlder by remember { mutableStateOf(false) }
     var hasOlder by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var partnerLastSeen by remember { mutableStateOf(partner.lastSeen) }
     val listState = rememberLazyListState()
     var lastBuzzId by remember { mutableStateOf<String?>(null) }
 
@@ -612,6 +852,12 @@ private fun ChatScreen(
             loading = false
             if (fresh.any { it.senderId == partner.id && it.readAt == null }) {
                 api.markAsRead(partner.id)
+            }
+            // Status pasangan ikut diperbarui seperti web (Online/Aktif...).
+            try {
+                api.profileById(partner.id)?.let { partnerLastSeen = it.lastSeen }
+            } catch (e: Exception) {
+                // Status gagal diperbarui tidak fatal.
             }
             // Getar bila ada buzz baru dari pasangan saat ruang ini terbuka.
             val newestBuzz = fresh.lastOrNull { it.senderId == partner.id && isBuzz(it) }
@@ -701,45 +947,72 @@ private fun ChatScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(ChatBackground)
+            .background(MessagesBg)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(TealDark)
+                .background(Color.White.copy(alpha = 0.96f))
                 .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .heightIn(min = 72.dp)
+                .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "←",
-                color = Color.White,
-                fontSize = 24.sp,
-                modifier = Modifier.clickable { onBack() }.padding(horizontal = 8.dp)
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .clickable { onBack() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("←", color = Ink, fontSize = 24.sp)
+            }
+            Spacer(Modifier.width(10.dp))
+            Avatar(
+                name = partner.name,
+                avatarUrl = partner.avatarUrl,
+                size = 46.dp,
+                background = Color(0xFFE7EBF1),
+                textColor = Color(0xFF304052),
+                fontSize = 16.sp
             )
-            Avatar(partner.name, partner.avatarUrl, 40.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     partner.name,
-                    color = Color.White,
+                    color = Ink,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
+                    fontSize = 18.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    lastSeenLabel(partner.lastSeen),
-                    color = Color.White.copy(alpha = 0.8f),
-                    fontSize = 12.sp
+                    partnerStatusLabel(partnerLastSeen),
+                    color = Color(0xFF94A0AC),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 2.dp)
                 )
             }
-            Text(
-                "⚡",
-                fontSize = 22.sp,
-                modifier = Modifier.clickable { sendBuzz() }.padding(8.dp)
-            )
+            // Tombol buzz di header (web: hanya tampil di HP, menggantikan
+            // tombol buzz di composer).
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .shadow(
+                        4.dp,
+                        CircleShape,
+                        ambientColor = BuzzYellow.copy(alpha = 0.45f),
+                        spotColor = BuzzYellow.copy(alpha = 0.45f)
+                    )
+                    .clip(CircleShape)
+                    .background(BuzzYellow)
+                    .clickable { sendBuzz() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("⚡", fontSize = 19.sp, color = BuzzText)
+            }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(HeaderBorder))
 
         if (error != null) {
             Row(
@@ -751,12 +1024,12 @@ private fun ChatScreen(
             ) {
                 Text(
                     error!!,
-                    color = Color(0xFFC62828),
+                    color = ErrorRed,
                     fontSize = 13.sp,
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = { scope.launch { reload(scrollToBottom = true) } }) {
-                    Text("Coba lagi", color = TealDark)
+                    Text("Coba lagi", color = AccentDark)
                 }
             }
         }
@@ -767,9 +1040,9 @@ private fun ChatScreen(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    CircularProgressIndicator(color = TealDark)
+                    CircularProgressIndicator(color = Accent)
                     Spacer(Modifier.height(12.dp))
-                    Text("Memuat pesan...", color = MutedText)
+                    Text("Memuat percakapan...", color = Muted, fontSize = 12.sp)
                 }
             } else if (messages.isEmpty() && error != null) {
                 Column(
@@ -778,28 +1051,29 @@ private fun ChatScreen(
                 ) {
                     Text(
                         "Pesan gagal dimuat.",
-                        color = MutedText,
+                        color = Muted,
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(12.dp))
                     Button(
                         onClick = { scope.launch { reload(scrollToBottom = true) } },
-                        colors = ButtonDefaults.buttonColors(containerColor = TealDark)
-                    ) { Text("Coba lagi") }
+                        colors = ButtonDefaults.buttonColors(containerColor = Accent)
+                    ) { Text("Coba lagi", color = Color.White) }
                 }
             } else if (messages.isEmpty()) {
                 Text(
-                    "Belum ada pesan. Mulai percakapan!",
-                    color = MutedText,
-                    modifier = Modifier.align(Alignment.Center)
+                    "Belum ada pesan.\nMulai percakapan 👋",
+                    color = Muted,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.align(Alignment.Center).padding(30.dp)
                 )
             } else {
                 val grouped = groupByDay(messages)
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 15.dp)
                 ) {
                     if (hasOlder) {
                         item(key = "load-older") {
@@ -836,7 +1110,7 @@ private fun ChatScreen(
                                 ) {
                                     Text(
                                         if (loadingOlder) "Memuat..." else "Muat pesan lama",
-                                        color = TealDark,
+                                        color = AccentDark,
                                         fontSize = 13.sp
                                     )
                                 }
@@ -846,7 +1120,9 @@ private fun ChatScreen(
                     for ((dayKey, dayMessages) in grouped) {
                         stickyHeader(key = "day-$dayKey") {
                             Box(
-                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp, bottom = 2.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -855,6 +1131,7 @@ private fun ChatScreen(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                     modifier = Modifier
+                                        .shadow(2.dp, RoundedCornerShape(8.dp))
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color.White.copy(alpha = 0.92f))
                                         .padding(horizontal = 12.dp, vertical = 5.dp)
@@ -865,12 +1142,24 @@ private fun ChatScreen(
                             dayMessages,
                             key = { it.id ?: it.clientId ?: it.createdAt }
                         ) { message ->
-                            MessageBubble(
+                            val original = message.replyTo?.let { replyId ->
+                                messages.firstOrNull { it.id == replyId }
+                            }
+                            MessageRow(
                                 message = message,
                                 mine = message.senderId == me,
-                                replyPreview = message.replyTo?.let { replyId ->
-                                    messages.firstOrNull { it.id == replyId }
-                                        ?.let { previewText(it) }
+                                myProfile = myProfile,
+                                partner = partner,
+                                replyName = when {
+                                    message.replyTo == null -> null
+                                    original == null -> "Reply"
+                                    original.senderId == me -> "Kamu"
+                                    else -> partner.name
+                                },
+                                replyPreview = when {
+                                    message.replyTo == null -> null
+                                    original == null -> "Pesan sebelumnya"
+                                    else -> previewText(original)
                                 }
                             )
                         }
@@ -879,131 +1168,288 @@ private fun ChatScreen(
             }
         }
 
+        Box(Modifier.fillMaxWidth().height(1.dp).background(HeaderBorder))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(Color.White)
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.Bottom
         ) {
-            OutlinedTextField(
+            BasicTextField(
                 value = input,
                 onValueChange = { input = it },
-                placeholder = { Text("Ketik pesan...") },
+                textStyle = TextStyle(
+                    fontSize = 16.sp,
+                    lineHeight = 22.sp,
+                    color = Ink
+                ),
+                maxLines = 4,
+                cursorBrush = SolidColor(Accent),
                 modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(24.dp),
-                maxLines = 4
+                decorationBox = { inner ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0xFFF7F8FA))
+                            .border(1.dp, Color(0xFFE4E8ED), RoundedCornerShape(22.dp))
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (input.isEmpty()) {
+                            Text(
+                                "Ketik pesan...",
+                                fontSize = 16.sp,
+                                lineHeight = 22.sp,
+                                color = Color(0xFF757575)
+                            )
+                        }
+                        inner()
+                    }
+                }
             )
             Spacer(Modifier.width(8.dp))
             Box(
                 modifier = Modifier
-                    .size(50.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(Teal)
+                    .background(SendBlue)
                     .clickable { send() },
                 contentAlignment = Alignment.Center
             ) {
-                Text("➤", color = Color.White, fontSize = 20.sp)
+                Text("➤", color = Color.White, fontSize = 19.sp)
             }
         }
     }
 }
 
 @Composable
-private fun MessageBubble(message: Message, mine: Boolean, replyPreview: String?) {
+private fun MessageRow(
+    message: Message,
+    mine: Boolean,
+    myProfile: Profile?,
+    partner: Profile,
+    replyName: String?,
+    replyPreview: String?
+) {
+    // Web: padding-top 19 (ruang meta di atas bubble) + margin-bottom 20,
+    // avatar 42px di samping bubble (lawan kiri, sendiri kanan), gap 10.
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 19.dp, bottom = 20.dp),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 300.dp)
-                .clip(
-                    RoundedCornerShape(
-                        topStart = 10.dp,
-                        topEnd = 10.dp,
-                        bottomStart = if (mine) 10.dp else 2.dp,
-                        bottomEnd = if (mine) 2.dp else 10.dp
-                    )
-                )
-                .background(if (mine) BubbleMine else Color.White)
-                .padding(horizontal = 10.dp, vertical = 7.dp)
-        ) {
-            if (replyPreview != null) {
-                Text(
-                    replyPreview,
-                    color = MutedText,
-                    fontSize = 12.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.06f))
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                )
-                Spacer(Modifier.height(5.dp))
-            }
+        if (!mine) {
+            Avatar(
+                name = partner.name,
+                avatarUrl = partner.avatarUrl,
+                size = 42.dp,
+                background = Color(0xFFE2E7ED),
+                textColor = Color(0xFF405168),
+                fontSize = 13.sp
+            )
+            Spacer(Modifier.width(10.dp))
+        }
 
-            when {
-                isBuzz(message) -> Text(
-                    "⚡ BUZZ!",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TealDark
-                )
+        Box(Modifier.widthIn(max = 300.dp)) {
+            MessageBubble(message, mine, replyName, replyPreview)
 
-                (message.type == "image" || message.type == "sticker") &&
-                    message.imageUrl != null -> {
-                    RemoteImage(message.imageUrl)
-                    if (message.content.isNotBlank()) {
-                        Text(message.content, fontSize = 15.sp)
-                    }
-                }
-
-                message.type == "video" -> Text(
-                    "🎬 Video" + if (message.content.isNotBlank()) "\n" + message.content else "",
-                    fontSize = 15.sp
-                )
-
-                message.type == "file" -> Text(
-                    "📎 " + message.content.ifBlank { "File" },
-                    fontSize = 15.sp
-                )
-
-                else -> Text(message.content, fontSize = 15.sp)
-            }
-
+            // Meta di atas bubble seperti web (position absolute top -20):
+            // "diedit" hanya bila edited_at terisi, jam, lalu status teks.
             Row(
-                modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .align(if (mine) Alignment.TopEnd else Alignment.TopStart)
+                    .offset(x = if (mine) (-1).dp else 1.dp, y = (-20).dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (message.editedAt != null) {
-                    Text("diedit ", color = MutedText, fontSize = 10.sp)
+                    Text(
+                        "diedit",
+                        color = Muted,
+                        fontSize = 9.sp,
+                        fontStyle = FontStyle.Italic
+                    )
                 }
-                Text(timeLabel(message.createdAt), color = MutedText, fontSize = 11.sp)
+                Text(timeLabel(message.createdAt), color = MetaGray, fontSize = 11.sp)
                 if (mine) {
-                    Spacer(Modifier.width(4.dp))
                     when {
-                        message.failed -> Text("⚠ gagal", color = Color(0xFFC62828), fontSize = 11.sp)
-                        message.pending -> Text("🕐", fontSize = 11.sp)
-                        message.readAt != null ->
-                            Text("✓✓", color = TickBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        else -> Text("✓", color = MutedText, fontSize = 12.sp)
+                        message.failed -> Text(
+                            "⚠ Gagal",
+                            color = ErrorRed,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        message.pending -> Text("○ Pending", color = Muted, fontSize = 11.sp)
+                        message.readAt != null -> Text(
+                            "✓✓ Terbaca",
+                            color = ReadGrayBlue,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        else -> Text("✓ Terkirim", color = Muted, fontSize = 11.sp)
                     }
                 }
             }
+        }
+
+        if (mine) {
+            Spacer(Modifier.width(10.dp))
+            Avatar(
+                name = myProfile?.name ?: "?",
+                avatarUrl = myProfile?.avatarUrl,
+                size = 42.dp,
+                background = Color(0xFFE2E7ED),
+                textColor = Color(0xFF405168),
+                fontSize = 13.sp
+            )
         }
     }
 }
 
 @Composable
-private fun Avatar(name: String, avatarUrl: String?, size: androidx.compose.ui.unit.Dp) {
+private fun MessageBubble(
+    message: Message,
+    mine: Boolean,
+    replyName: String?,
+    replyPreview: String?
+) {
+    val isSticker = message.type == "sticker" && message.imageUrl != null
+    val buzz = isBuzz(message)
+    val shape = RoundedCornerShape(
+        topStart = 9.dp,
+        topEnd = 9.dp,
+        bottomStart = if (mine) 9.dp else 3.dp,
+        bottomEnd = if (mine) 3.dp else 9.dp
+    )
+
+    val bubbleModifier = when {
+        isSticker -> Modifier.width(100.dp)
+        buzz -> Modifier
+            .shadow(2.dp, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                Brush.linearGradient(listOf(BuzzYellow, Color(0xFFFF9800)))
+            )
+            .border(2.dp, Color(0xFFFF6F00), RoundedCornerShape(12.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+        else -> Modifier
+            .shadow(
+                2.dp,
+                shape,
+                ambientColor = Ink.copy(alpha = 0.04f),
+                spotColor = Ink.copy(alpha = 0.04f)
+            )
+            .clip(shape)
+            .background(if (mine) BubbleMine else Color.White)
+            .padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 12.dp)
+    }
+
+    Column(bubbleModifier) {
+        if (replyPreview != null && !isSticker) {
+            Row(
+                modifier = Modifier
+                    .height(IntrinsicSize.Min)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color.White.copy(alpha = 0.55f))
+            ) {
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .fillMaxHeight()
+                        .background(Accent)
+                )
+                Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                    Text(
+                        replyName ?: "Reply",
+                        color = AccentDark,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        replyPreview,
+                        color = Color(0xFF52616A),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(5.dp))
+        }
+
+        when {
+            buzz -> Text(
+                "⚡ BUZZ!",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.5.sp,
+                color = Color(0xFF4A2C00),
+                textAlign = TextAlign.Center
+            )
+
+            (message.type == "image" || message.type == "sticker") &&
+                message.imageUrl != null -> {
+                RemoteImage(
+                    message.imageUrl,
+                    modifier = if (isSticker) Modifier.fillMaxWidth() else Modifier
+                )
+                if (message.content.isNotBlank() && !isSticker) {
+                    Text(
+                        linkified(message.content),
+                        fontSize = 17.sp,
+                        lineHeight = 24.sp,
+                        color = Ink,
+                        modifier = Modifier.padding(top = 7.dp)
+                    )
+                }
+            }
+
+            message.type == "video" -> Text(
+                "🎬 Video" + if (message.content.isNotBlank()) "\n" + message.content else "",
+                fontSize = 17.sp,
+                lineHeight = 24.sp,
+                color = Ink
+            )
+
+            message.type == "file" -> Text(
+                "📎 " + message.content.ifBlank { "File" },
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF075E54)
+            )
+
+            else -> Text(
+                linkified(message.content),
+                fontSize = 17.sp,
+                lineHeight = 24.sp,
+                color = Ink
+            )
+        }
+    }
+}
+
+@Composable
+private fun Avatar(
+    name: String,
+    avatarUrl: String?,
+    size: Dp,
+    background: Color,
+    textColor: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit
+) {
     Box(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(Teal),
+            .background(background),
         contentAlignment = Alignment.Center
     ) {
         if (avatarUrl != null) {
@@ -1011,9 +1457,9 @@ private fun Avatar(name: String, avatarUrl: String?, size: androidx.compose.ui.u
         } else {
             Text(
                 name.trim().firstOrNull()?.uppercase() ?: "?",
-                color = Color.White,
+                color = textColor,
                 fontWeight = FontWeight.Bold,
-                fontSize = (size.value * 0.42f).sp
+                fontSize = fontSize
             )
         }
     }
@@ -1052,15 +1498,15 @@ private fun RemoteImage(
             contentDescription = null,
             contentScale = if (crop) ContentScale.Crop else ContentScale.Fit,
             modifier = if (crop) modifier else modifier
-                .widthIn(max = 260.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .widthIn(max = 268.dp)
+                .clip(RoundedCornerShape(7.dp))
         )
     } else if (!crop) {
         Box(
             modifier = Modifier
                 .size(width = 200.dp, height = 140.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color.Black.copy(alpha = 0.08f)),
+                .clip(RoundedCornerShape(7.dp))
+                .background(Color(0xFFE2E7ED)),
             contentAlignment = Alignment.Center
         ) {
             Text("📷", fontSize = 28.sp)
@@ -1068,8 +1514,27 @@ private fun RemoteImage(
     }
 }
 
+/** URL di dalam pesan berwarna biru + garis bawah seperti .message-link web. */
+private fun linkified(text: String): AnnotatedString = buildAnnotatedString {
+    val pattern = Regex("""https?://[^\s<]+""", RegexOption.IGNORE_CASE)
+    var index = 0
+    for (match in pattern.findAll(text)) {
+        append(text.substring(index, match.range.first))
+        withStyle(
+            SpanStyle(
+                color = Color(0xFF007BFF),
+                textDecoration = TextDecoration.Underline
+            )
+        ) {
+            append(match.value)
+        }
+        index = match.range.last + 1
+    }
+    append(text.substring(index))
+}
+
 // -------------------------------------------------------------------
-// Helper format — label tanggal persis pola WA/web
+// Helper format — label tanggal & status persis pola web
 // -------------------------------------------------------------------
 
 private fun parseIso(iso: String): Date? {
@@ -1133,42 +1598,47 @@ private fun timeLabel(iso: String): String {
     return SimpleDateFormat("HH.mm", Locale("id", "ID")).format(date)
 }
 
-private fun listTimeLabel(iso: String): String {
-    val date = parseIso(iso) ?: return ""
-    val diffDays = ((dayStartMillis(Date()) - dayStartMillis(date)) / 86_400_000L).toInt()
-    return when {
-        diffDays == 0 -> timeLabel(iso)
-        diffDays == 1 -> "Kemarin"
-        diffDays in 2..6 -> {
-            val weekday = SimpleDateFormat("EEEE", Locale("id", "ID")).format(date)
-            weekday.replaceFirstChar { it.uppercase() }
-        }
-        else -> SimpleDateFormat("dd/MM/yyyy", Locale("id", "ID")).format(date)
-    }
+/**
+ * Online bila heartbeat last_seen masih segar (web memakai presence;
+ * heartbeat kedua sisi 15 detik, ambang 45 detik).
+ */
+private fun isOnline(lastSeenIso: String?): Boolean {
+    val date = lastSeenIso?.let { parseIso(it) } ?: return false
+    return System.currentTimeMillis() - date.time < 45_000
 }
 
-private fun lastSeenLabel(lastSeenIso: String?): String {
-    if (lastSeenIso == null) return ""
-    val date = parseIso(lastSeenIso) ?: return ""
-    val diffMinutes = (System.currentTimeMillis() - date.time) / 60_000
-    return when {
-        diffMinutes < 2 -> "online"
-        diffMinutes < 60 -> "terakhir dilihat $diffMinutes menit lalu"
-        else -> "terakhir dilihat " + dateSeparatorLabel(lastSeenIso).lowercase() +
-            " " + timeLabel(lastSeenIso)
-    }
+/** Persis getUserStatus + formatLastSeen web. */
+private fun partnerStatusLabel(lastSeenIso: String?): String {
+    if (isOnline(lastSeenIso)) return "Online"
+    val date = lastSeenIso?.let { parseIso(it) } ?: return "Offline"
+    val diffSeconds = maxOf(0L, (System.currentTimeMillis() - date.time) / 1000)
+    if (diffSeconds < 60) return "Baru saja aktif"
+    val minutes = diffSeconds / 60
+    if (minutes < 60) return "Aktif $minutes menit lalu"
+    val hours = minutes / 60
+    if (hours < 24) return "Aktif $hours jam lalu"
+    val stamp = SimpleDateFormat("dd/MM HH.mm", Locale("id", "ID")).format(date)
+    return "Terakhir aktif $stamp"
 }
 
 private fun isBuzz(message: Message): Boolean =
     message.type == "buzz" || message.content.trim() == "⚡ BUZZ!"
 
+/** Persis getPreviewText web (termasuk potong 45 karakter). */
 private fun previewText(message: Message): String = when {
     isBuzz(message) -> "⚡ Buzz!"
     message.type == "image" -> "📷 Foto"
     message.type == "sticker" -> "🧸 Stiker"
     message.type == "video" -> "🎬 Video"
     message.type == "file" -> "📎 " + message.content.ifBlank { "File" }
-    else -> message.content
+    else -> {
+        val content = message.content.replace(Regex("\\s+"), " ").trim()
+        when {
+            content.isEmpty() -> "Pesan"
+            content.length > 45 -> content.substring(0, 45) + "…"
+            else -> content
+        }
+    }
 }
 
 private fun vibrate(context: Context) {

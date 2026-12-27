@@ -58,6 +58,16 @@ data class Message(
 
 class ApiException(message: String) : Exception(message)
 
+/**
+ * org.json optString() mengembalikan string "null" untuk nilai JSON null
+ * (bukan string kosong), sehingga kolom SQL NULL seperti edited_at/read_at
+ * terbaca sebagai teks "null" yang non-null. Helper ini mengembalikan
+ * null sungguhan untuk nilai JSON null / kosong.
+ */
+private fun JSONObject.optStringOrNull(name: String): String? =
+    if (isNull(name)) null else optString(name).ifBlank { null }
+
+
 class SupabaseApi(context: Context) {
 
     private val prefs = context.getSharedPreferences("private_chat_session", Context.MODE_PRIVATE)
@@ -265,13 +275,18 @@ class SupabaseApi(context: Context) {
     private fun parseProfile(json: JSONObject): Profile = Profile(
         id = json.optString("id"),
         name = json.optString("name").ifBlank { "Tanpa nama" },
-        avatarUrl = json.optString("avatar_url").ifBlank { null },
-        lastSeen = json.optString("last_seen").ifBlank { null }
+        avatarUrl = json.optStringOrNull("avatar_url"),
+        lastSeen = json.optStringOrNull("last_seen")
     )
 
     suspend fun myProfile(): Profile? {
         val me = userId ?: return null
         val rows = restGet("/rest/v1/profiles?select=*&id=eq.${enc(me)}&limit=1")
+        return if (rows.length() > 0) parseProfile(rows.getJSONObject(0)) else null
+    }
+
+    suspend fun profileById(id: String): Profile? {
+        val rows = restGet("/rest/v1/profiles?select=*&id=eq.${enc(id)}&limit=1")
         return if (rows.length() > 0) parseProfile(rows.getJSONObject(0)) else null
     }
 
@@ -304,17 +319,17 @@ class SupabaseApi(context: Context) {
     // ---------------------------------------------------------------
 
     private fun parseMessage(json: JSONObject): Message = Message(
-        id = json.optString("id").ifBlank { null },
-        clientId = json.optString("client_id").ifBlank { null },
+        id = json.optStringOrNull("id"),
+        clientId = json.optStringOrNull("client_id"),
         senderId = json.optString("sender_id"),
         receiverId = json.optString("receiver_id"),
         type = json.optString("type").ifBlank { "text" },
         content = if (json.isNull("content")) "" else json.optString("content"),
-        imageUrl = json.optString("image_url").ifBlank { null },
-        replyTo = json.optString("reply_to").ifBlank { null },
+        imageUrl = json.optStringOrNull("image_url"),
+        replyTo = json.optStringOrNull("reply_to"),
         createdAt = json.optString("created_at"),
-        editedAt = json.optString("edited_at").ifBlank { null },
-        readAt = json.optString("read_at").ifBlank { null }
+        editedAt = json.optStringOrNull("edited_at"),
+        readAt = json.optStringOrNull("read_at")
     )
 
     private suspend fun fetchDirection(
