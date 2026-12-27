@@ -253,7 +253,7 @@ class MessageNotificationService : Service() {
 
         val notifiedIds = prefs.getStringSet(KEY_NOTIFIED_IDS, emptySet())
             ?.toMutableSet() ?: mutableSetOf()
-        val since = watermark
+        val since: String = watermark ?: return
         val fresh = api.unreadMessages(sinceIso = since, limit = 100)
             .filter { it.id != null && it.id !in notifiedIds }
             .sortedBy { it.createdAt }
