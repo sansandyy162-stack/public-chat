@@ -42,6 +42,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.animation.core.Animatable
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -909,6 +914,7 @@ private fun ChatScreen(
     var partnerLastSeen by remember { mutableStateOf(partner.lastSeen) }
     val listState = rememberLazyListState()
     var lastBuzzId by remember { mutableStateOf<String?>(null) }
+    var replyingTo by remember { mutableStateOf<Message?>(null) }
 
     BackHandler { onBack() }
 
@@ -1006,6 +1012,8 @@ private fun ChatScreen(
         val content = input.trim()
         if (content.isBlank()) return
         input = ""
+        val replyId = replyingTo?.id
+        replyingTo = null
         val clientId = UUID.randomUUID().toString()
         val optimistic = Message(
             id = null,
@@ -1015,7 +1023,7 @@ private fun ChatScreen(
             type = "text",
             content = content,
             imageUrl = null,
-            replyTo = null,
+            replyTo = replyId,
             createdAt = SupabaseApi.nowIso(),
             editedAt = null,
             readAt = null,
@@ -1025,7 +1033,7 @@ private fun ChatScreen(
         scope.launch {
             scrollToBottom()
             try {
-                val saved = api.sendText(partner.id, content, clientId)
+                val saved = api.sendText(partner.id, content, clientId, replyId)
                 mergeMessages(listOf(saved))
                 reload(scrollToBottom = true)
             } catch (e: Exception) {
@@ -1267,6 +1275,9 @@ private fun ChatScreen(
                                     message.replyTo == null -> null
                                     original == null -> "Pesan sebelumnya"
                                     else -> previewText(original)
+                                },
+                                onSwipeReply = {
+                                    if (message.id != null) replyingTo = message
                                 }
                             )
                         }
@@ -1276,6 +1287,49 @@ private fun ChatScreen(
         }
 
         Box(Modifier.fillMaxWidth().height(1.dp).background(HeaderBorder))
+        replyingTo?.let { target ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.White)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier
+                        .width(4.dp)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Accent)
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (target.senderId == me) "Membalas Kamu" else "Membalas ${partner.name}",
+                        color = AccentDark,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Text(
+                        previewText(target),
+                        color = Muted,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable { replyingTo = null },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("✕", color = Muted, fontSize = 16.sp)
+                }
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1339,13 +1393,37 @@ private fun MessageRow(
     myProfile: Profile?,
     partner: Profile,
     replyName: String?,
-    replyPreview: String?
+    replyPreview: String?,
+    onSwipeReply: () -> Unit = {}
 ) {
+    val density = LocalDensity.current
+    val swipeOffset = remember(message.id ?: message.clientId) { Animatable(0f) }
+    val rowScope = rememberCoroutineScope()
+    val swipeThresholdPx = with(density) { 72.dp.toPx() }
+    val swipeMaxPx = with(density) { 96.dp.toPx() }
     // Web: padding-top 19 (ruang meta di atas bubble) + margin-bottom 20,
     // avatar 42px di samping bubble (lawan kiri, sendiri kanan), gap 10.
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .offset { androidx.compose.ui.unit.IntOffset(swipeOffset.value.toInt(), 0) }
+            .pointerInput(message.id ?: message.clientId) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (swipeOffset.value >= swipeThresholdPx) onSwipeReply()
+                        rowScope.launch { swipeOffset.animateTo(0f) }
+                    },
+                    onDragCancel = {
+                        rowScope.launch { swipeOffset.animateTo(0f) }
+                    }
+                ) { change, dragAmount ->
+                    val next = (swipeOffset.value + dragAmount).coerceIn(0f, swipeMaxPx)
+                    if (next != swipeOffset.value) {
+                        change.consume()
+                        rowScope.launch { swipeOffset.snapTo(next) }
+                    }
+                }
+            }
             .padding(top = 19.dp, bottom = 20.dp),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Bottom

@@ -399,7 +399,7 @@ class SupabaseApi(context: Context) {
         }
     }
 
-    suspend fun sendText(partnerId: String, content: String, clientId: String): Message {
+    suspend fun sendText(partnerId: String, content: String, clientId: String, replyTo: String? = null): Message {
         val me = userId ?: throw ApiException("Belum login.")
         val payload = JSONObject()
             .put("client_id", clientId)
@@ -407,6 +407,7 @@ class SupabaseApi(context: Context) {
             .put("receiver_id", partnerId)
             .put("type", "text")
             .put("content", content)
+        if (replyTo != null) payload.put("reply_to", replyTo)
         val body = restSend("POST", "/rest/v1/messages", payload, "return=representation")
         val rows = JSONArray(body)
         if (rows.length() == 0) throw ApiException("Pesan terkirim tapi tidak ada balasan server.")
